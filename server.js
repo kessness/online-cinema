@@ -64,7 +64,11 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(3000, () => {
-  console.log('服务器运行在 http://localhost:3000');
+// ... 你的其他代码
+
+const PORT = process.env.PORT || 3000;
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`服务器运行在 http://localhost:${PORT}`);
   console.log('上传的视频会保存在 public/uploads 文件夹');
 });

@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+  <meta charset="UTF-8">
+  <title>同步观看自传视频 + 聊天室</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body { display: flex; margin: 0; font-family: Arial, sans-serif; height: 100vh; }
+    #video-container { flex: 7; background: #000; position: relative; }
+    #video { width: 100%; height: 100%; object-fit: contain; }
+    #chat-container { flex: 3; background: #f0f0f0; display: flex; flex-direction: column; }
+    #messages { flex: 1; overflow-y: auto; padding: 10px; }
+    #chat-input { display: flex; }
+    #chat-input input { flex: 1; padding: 10px; }
+    #chat-input button { padding: 10px 20px; }
+    #controls { position: absolute; bottom: 20px; left: 20px; background: rgba(0,0,0,0.6); padding: 15px; border-radius: 8px; color: white; }
+    #upload-area { position: absolute; top: 20px; left: 20px; background: rgba(0,0,0,0.6); padding: 15px; border-radius: 8px; color: white; }
+  </style>
+</head>
+<body>
+  <div id="video-container">
+    <video id="video" controls autoplay></video>
+    
+    <div id="upload-area">
+      <input type="file" id="video-file" accept="video/*">
+      <button onclick="uploadVideo()">上传并播放</button>
+      <div id="upload-status"></div>
+    </div>
+
+    <div id="controls">
+      <input type="text" id="username" placeholder="你的名字" value="用户${Math.floor(Math.random()*1000)}">
+    </div>
+  </div>
+
+  <div id="chat-container">
+    <div id="messages"></div>
+    <div id="chat-input">
+      <input type="text" id="message-input" placeholder="输入消息...">
+      <button onclick="sendMessage()">发送</button>
+    </div>
+  </div>
+
+  <script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const room = window.location.pathname.split('/room/')[1] || 'default';
+    const socket = io();
+    socket.emit('join-room', room);
+
+    const video = document.getElementById('video');
+    let username = document.getElementById('username').value;
+
+    // 上传视频
+    async function uploadVideo() {
+      const fileInput = document.getElementById('video-file');
+      const status = document.getElementById('upload-status');
+      if (!fileInput.files[0]) {
+        status.textContent = '请先选择文件';
+        return;
+      }
+
+      status.textContent = '上传中...';
+      const formData = new FormData();
+      formData.append('video', fileInput.files[0]);
+
+      try {
+        const res = await fetch('/upload', {
+          method: 'POST',
+          body: formData
+        });
+        const data = await res.json();
+        if (data.videoUrl) {
+          loadVideo(data.videoUrl);
+          socket.emit('video-load', { room, videoUrl: data.videoUrl });
+          status.textContent = '上传成功！已通知房间内其他人';
+        }
+      } catch (err) {
+        status.textContent = '上传失败';
+        console.error(err);
+      }
+    }
+
+    function loadVideo(url) {
+      video.src = url;
+      video.load();
+    }
+
+    // 同步控制
+    video.onplay = () => socket.emit('video-play', room);
+    video.onpause = () => socket.emit('video-pause', room);
+    video.ontimeupdate = () => {
+      // 每3秒同步一次时间，防止漂移
+      socket.emit('video-seek', { room, time: video.currentTime });
+    };
+
+    // 接收同步事件
+    socket.on('video-load', (url) => {
+      loadVideo(url);
+      document.getElementById('upload-status').textContent = '其他人上传了新视频，已自动加载';
+    });
+
+    socket.on('video-play', () => video.play());
+    socket.on('video-pause', () => video.pause());
+    socket.on('video-seek', (time) => {
+      if (Math.abs(video.currentTime - time) > 2) {
+        video.currentTime = time;
+      }
+    });
+
+    // 聊天功能
+    function sendMessage() {
+      const msg = document.getElementById('message-input').value.trim();
+      if (msg) {
+        socket.emit('chat-message', { room, username, message: msg });
+        addMessage(username, msg);
+        document.getElementById('message-input').value = '';
+      }
+    }
+
+    function addMessage(user, msg) {
+      const div = document.createElement('div');
+      div.textContent = `${user}: ${msg}`;
+      document.getElementById('messages').appendChild(div);
+      div.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    socket.on('chat-message', ({ username: user, message }) => {
+      addMessage(user, message);
+    });
+
+    document.getElementById('message-input').addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') sendMessage();
+    });
+  </script>
+</body>
+</html>
